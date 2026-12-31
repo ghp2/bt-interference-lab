@@ -6,6 +6,12 @@ import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.BluetoothLeAdvertiser
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.os.ParcelUuid
+import java.util.UUID
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.pm.PackageManager
@@ -21,6 +27,9 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private var scanner: BluetoothLeScanner? = null
     private var scanning = false
+    private var advertiser: BluetoothLeAdvertiser? = null
+    private var advertising = false
+    private val advertiseUuid = ParcelUuid(UUID.fromString("7a1e0001-6d5b-4f3a-9a7c-1e2d3c4b5a60"))
     private val permissionRequest = 41
 
     private val callback = object : ScanCallback() {
@@ -45,6 +54,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private val advertiseCallback = object : AdvertiseCallback() {
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+            advertising = true
+            runOnUiThread { web.evaluateJavascript("window.onNativeAdvertiseStarted && window.onNativeAdvertiseStarted()", null) }
+        }
+        override fun onStartFailure(errorCode: Int) {
+            advertising = false
+            val msg = JSONObject.quote("Código $errorCode")
+            runOnUiThread { web.evaluateJavascript("window.onNativeAdvertiseError && window.onNativeAdvertiseError($msg)", null) }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,7 +82,7 @@ class MainActivity : Activity() {
 
     private fun requestBlePermissions() {
         val permissions = if (Build.VERSION.SDK_INT >= 31) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
         } else {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
@@ -105,6 +126,42 @@ class MainActivity : Activity() {
         web.evaluateJavascript("window.onNativeBleStopped && window.onNativeBleStopped()", null)
     }
 
+    @SuppressLint("MissingPermission")
+    private fun startBleAdvertise() {
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED) {
+            requestBlePermissions()
+            notifyAdvertiseError("Falta el permiso para anunciar BLE. Concedelo y volvé a intentar.")
+            return
+        }
+        val manager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
+        val adapter = manager.adapter
+        if (adapter == null || !adapter.isEnabled) { notifyAdvertiseError("Activá Bluetooth en Android."); return }
+        if (!adapter.isMultipleAdvertisementSupported) { notifyAdvertiseError("Este teléfono no admite anuncios BLE."); return }
+        advertiser = adapter.bluetoothLeAdvertiser
+        if (advertiser == null) { notifyAdvertiseError("El anunciante BLE no está disponible."); return }
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
+            .setConnectable(false)
+            .setTimeout(0)
+            .build()
+        val data = AdvertiseData.Builder().addServiceUuid(advertiseUuid).setIncludeDeviceName(false).build()
+        try { advertiser?.startAdvertising(settings, data, advertiseCallback) }
+        catch (e: Exception) { notifyAdvertiseError(e.message ?: "No se pudo iniciar la transmisión BLE.") }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopBleAdvertise() {
+        try { if (advertising) advertiser?.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
+        advertising = false
+        web.evaluateJavascript("window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()", null)
+    }
+
+    private fun notifyAdvertiseError(message: String) {
+        val msg = JSONObject.quote(message)
+        web.evaluateJavascript("window.onNativeAdvertiseError && window.onNativeAdvertiseError($msg)", null)
+    }
+
     private fun notifyError(message: String) {
         web.evaluateJavascript("window.onNativeBleError && window.onNativeBleError(${JSONObject.quote(message)})", null)
     }
@@ -112,10 +169,13 @@ class MainActivity : Activity() {
     inner class NativeBleBridge {
         @JavascriptInterface fun startScan() { runOnUiThread { startBleScan() } }
         @JavascriptInterface fun stopScan() { runOnUiThread { stopBleScan() } }
+        @JavascriptInterface fun startAdvertise() { runOnUiThread { startBleAdvertise() } }
+        @JavascriptInterface fun stopAdvertise() { runOnUiThread { stopBleAdvertise() } }
     }
 
     override fun onDestroy() {
         stopBleScan()
+        stopBleAdvertise()
         web.destroy()
         super.onDestroy()
     }
