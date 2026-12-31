@@ -1,6 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="112" fill="#0b1220"/>
-<circle cx="256" cy="256" r="176" fill="#10283a" stroke="#38dfc0" stroke-width="10"/>
-<path d="M224 96v320l128-112-96-80 96-80-128-48m0 160 128 112-128 48" fill="none" stroke="#38dfc0" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="256" cy="256" r="14" fill="#e8f0f7"/>
+  <defs>
+    <linearGradient id="bg" x1="70" y1="40" x2="450" y2="480" gradientUnits="userSpaceOnUse"><stop stop-color="#172b42"/><stop offset="1" stop-color="#07111f"/></linearGradient>
+    <linearGradient id="cyan" x1="160" y1="110" x2="360" y2="400" gradientUnits="userSpaceOnUse"><stop stop-color="#70ffe1"/><stop offset="1" stop-color="#19bfa9"/></linearGradient>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="18" y="18" width="476" height="476" rx="100" fill="none" stroke="#29465a" stroke-width="3"/>
+  <g fill="none" stroke="url(#cyan)" stroke-linecap="round" stroke-width="17" filter="url(#glow)">
+    <path d="M115 190a200 200 0 0 1 0 132" opacity=".55"/>
+    <path d="M155 220a145 145 0 0 1 0 72" opacity=".8"/>
+    <path d="M397 190a200 200 0 0 0 0 132" opacity=".55"/>
+    <path d="M357 220a145 145 0 0 0 0 72" opacity=".8"/>
+  </g>
+  <g fill="none" stroke="url(#cyan)" stroke-width="25" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 94v324l102-91-204-176 204 176-102 91"/>
+  </g>
+  <circle cx="256" cy="256" r="13" fill="#eafffb"/>
+  <path d="M256 94v324" stroke="#eafffb" stroke-opacity=".45" stroke-width="5" stroke-linecap="round"/>
 </svg>
