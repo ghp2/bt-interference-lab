@@ -9,8 +9,8 @@ android {
         applicationId = "com.ghp2.btinterferencelab"
         minSdk = 23
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.2.2"
+        versionCode = 6
+        versionName = "1.2.3"
     }
     signingConfigs {
         create("release") {
@@ -26,6 +26,7 @@ android {
             isMinifyEnabled = false
         }
     }
+    dependencies { implementation("androidx.core:core-ktx:1.15.0") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
