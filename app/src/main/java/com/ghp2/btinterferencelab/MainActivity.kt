@@ -11,6 +11,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothSocket
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.BluetoothLeAdvertiser
@@ -37,6 +39,8 @@ class MainActivity : Activity() {
 
     private var advertiser: BluetoothLeAdvertiser? = null
     private var advertising = false
+    @Volatile private var classicSocket: BluetoothSocket? = null
+    @Volatile private var classicConnecting = false
 
     private val advertiseUuid =
         ParcelUuid(UUID.fromString("7a1e0001-6d5b-4f3a-9a7c-1e2d3c4b5a60"))
@@ -108,6 +112,62 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- CONEXION BLUETOOTH CLASICA RFCOMM/SPP -----------
+
+    @SuppressLint("MissingPermission")
+    private fun listPairedClassicDevices() {
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            requestBlePermissions(); notifyClassicStatus("Concedé el permiso Bluetooth y volvé a cargar la lista."); return
+        }
+        try {
+            val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
+            if (adapter == null || !adapter.isEnabled) { notifyClassicDevices("[]"); notifyClassicStatus("Activá Bluetooth para ver dispositivos emparejados."); return }
+            val array = org.json.JSONArray()
+            adapter.bondedDevices.forEach { device -> array.put(JSONObject().apply { put("name", device.name ?: "Dispositivo sin nombre"); put("address", device.address) }) }
+            notifyClassicDevices(array.toString())
+            notifyClassicStatus(if (array.length() == 0) "No hay dispositivos emparejados. Emparejá uno desde Ajustes de Android." else "Elegí un dispositivo emparejado.")
+        } catch (e: Exception) { notifyClassicStatus(e.message ?: "No se pudieron listar los dispositivos.") }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connectClassic(address: String) {
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) { requestBlePermissions(); notifyClassicStatus("Falta el permiso para conectar por Bluetooth."); return }
+        if (classicConnecting || classicSocket?.isConnected == true) { notifyClassicStatus("Ya hay una conexión activa o en curso. Desconectá primero."); return }
+        classicConnecting = true; notifyClassicStatus("Conectando a " + address + "…")
+        Thread {
+            var candidate: BluetoothSocket? = null
+            try {
+                val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: throw Exception("Bluetooth no está disponible.")
+                if (!adapter.isEnabled) throw Exception("Activá Bluetooth.")
+                adapter.cancelDiscovery()
+                val device = adapter.getRemoteDevice(address)
+                val spp = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+                candidate = device.createRfcommSocketToServiceRecord(spp)
+                candidate.connect(); classicSocket = candidate
+                notifyClassicStatus("Conectado a " + (device.name ?: address) + " (" + address + ").")
+                web.evaluateJavascript("window.onClassicConnected && window.onClassicConnected(" + JSONObject.quote(device.name ?: address) + "," + JSONObject.quote(address) + ")", null)
+            } catch (e: Exception) {
+                try { candidate?.close() } catch (_: Exception) {}
+                notifyClassicStatus("No se pudo conectar: " + (e.message ?: "el equipo no acepta SPP/RFCOMM"))
+                web.evaluateJavascript("window.onClassicDisconnected && window.onClassicDisconnected()", null)
+            } finally { classicConnecting = false }
+        }.start()
+    }
+
+    private fun disconnectClassic() {
+        try { classicSocket?.close() } catch (_: Exception) {}
+        classicSocket = null; notifyClassicStatus("Desconectado.")
+        web.evaluateJavascript("window.onClassicDisconnected && window.onClassicDisconnected()", null)
+    }
+
+    private fun sendClassicText(value: String) {
+        val socket = classicSocket
+        if (socket == null || !socket.isConnected) { notifyClassicStatus("Primero conectá un dispositivo."); return }
+        Thread { try { socket.outputStream.write(value.toByteArray(Charsets.UTF_8)); socket.outputStream.flush(); notifyClassicStatus("Datos enviados.") } catch (e: Exception) { notifyClassicStatus("Error al enviar: " + (e.message ?: "conexión cerrada")); disconnectClassic() } }.start()
+    }
+
+    private fun notifyClassicDevices(json: String) { web.evaluateJavascript("window.onClassicDevices && window.onClassicDevices(" + json + ")", null) }
+    private fun notifyClassicStatus(message: String) { web.evaluateJavascript("window.onClassicStatus && window.onClassicStatus(" + JSONObject.quote(message) + ")", null) }
     // ---------- CICLO DE VIDA -----------
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -138,6 +198,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         stopBleScan()
         stopBleAdvertise()
+        disconnectClassic()
         web.destroy()
         super.onDestroy()
     }
@@ -466,5 +527,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startAdvertise() { runOnUiThread { startBleAdvertise() } }
         @JavascriptInterface fun stopAdvertise() { runOnUiThread { stopBleAdvertise() } }
         @JavascriptInterface fun checkForUpdate() { runOnUiThread { checkForUpdate() } }
+        @JavascriptInterface fun listPairedDevices() { runOnUiThread { listPairedClassicDevices() } }
+        @JavascriptInterface fun connectClassic(address: String) { runOnUiThread { connectClassic(address) } }
+        @JavascriptInterface fun disconnectClassic() { runOnUiThread { disconnectClassic() } }
+        @JavascriptInterface fun sendClassicText(value: String) { sendClassicText(value) }
     }
 }
