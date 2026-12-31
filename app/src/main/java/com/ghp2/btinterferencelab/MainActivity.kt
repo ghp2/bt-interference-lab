@@ -29,6 +29,8 @@ class MainActivity : Activity() {
     private var scanning = false
     private var advertiser: BluetoothLeAdvertiser? = null
     private var advertising = false
+    private var advertiseStartPending = false
+    private var advertiseStopRequested = false
     private val advertiseUuid = ParcelUuid(UUID.fromString("7a1e0001-6d5b-4f3a-9a7c-1e2d3c4b5a60"))
     private val permissionRequest = 41
 
@@ -56,12 +58,25 @@ class MainActivity : Activity() {
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            advertising = true
-            runOnUiThread { web.evaluateJavascript("window.onNativeAdvertiseStarted && window.onNativeAdvertiseStarted()", null) }
+            runOnUiThread {
+                if (advertiseStopRequested) {
+                    try { advertiser?.stopAdvertising(this) } catch (_: Exception) {}
+                    advertising = false
+                    advertiseStartPending = false
+                    advertiseStopRequested = false
+                    web.evaluateJavascript("window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()", null)
+                } else {
+                    advertising = true
+                    advertiseStartPending = false
+                    web.evaluateJavascript("window.onNativeAdvertiseStarted && window.onNativeAdvertiseStarted()", null)
+                }
+            }
         }
         override fun onStartFailure(errorCode: Int) {
             advertising = false
-            val msg = JSONObject.quote("Código $errorCode")
+            advertiseStartPending = false
+            advertiseStopRequested = false
+            val msg = JSONObject.quote("No se pudo iniciar el anuncio BLE (código $errorCode). Verificá que Bluetooth esté activo y que ninguna otra app esté usando el anunciante.")
             runOnUiThread { web.evaluateJavascript("window.onNativeAdvertiseError && window.onNativeAdvertiseError($msg)", null) }
         }
     }
@@ -128,6 +143,10 @@ class MainActivity : Activity() {
 
     @SuppressLint("MissingPermission")
     private fun startBleAdvertise() {
+        if (advertising || advertiseStartPending) {
+            notifyAdvertiseError("El anuncio BLE ya está iniciado o se está iniciando.")
+            return
+        }
         if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED) {
             requestBlePermissions()
             notifyAdvertiseError("Falta el permiso para anunciar BLE. Concedelo y volvé a intentar.")
@@ -146,14 +165,32 @@ class MainActivity : Activity() {
             .setTimeout(0)
             .build()
         val data = AdvertiseData.Builder().addServiceUuid(advertiseUuid).setIncludeDeviceName(false).build()
-        try { advertiser?.startAdvertising(settings, data, advertiseCallback) }
-        catch (e: Exception) { notifyAdvertiseError(e.message ?: "No se pudo iniciar la transmisión BLE.") }
+        try {
+            advertiseStopRequested = false
+            advertiseStartPending = true
+            advertiser?.startAdvertising(settings, data, advertiseCallback)
+            if (advertiser == null) {
+                advertiseStartPending = false
+                notifyAdvertiseError("El anunciante BLE no está disponible.")
+            }
+        } catch (e: Exception) {
+            advertiseStartPending = false
+            advertising = false
+            notifyAdvertiseError(e.message ?: "No se pudo iniciar la transmisión BLE.")
+        }
     }
 
     @SuppressLint("MissingPermission")
     private fun stopBleAdvertise() {
-        try { if (advertising) advertiser?.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
+        if (advertising || advertiseStartPending) {
+            advertiseStopRequested = advertiseStartPending
+            try { advertiser?.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
+        }
         advertising = false
+        advertiseStartPending = false
+        if (!advertiseStopRequested) {
+            web.evaluateJavascript("window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()", null)
+        }
         web.evaluateJavascript("window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()", null)
     }
 
