@@ -3,6 +3,8 @@ package com.ghp2.btinterferencelab
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
@@ -208,6 +210,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun stopScan() { runOnUiThread { stopBleScan() } }
         @JavascriptInterface fun startAdvertise() { runOnUiThread { startBleAdvertise() } }
         @JavascriptInterface fun stopAdvertise() { runOnUiThread { stopBleAdvertise() } }
+        @JavascriptInterface fun openUpdate() { runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ghp2/bt-interference-lab/releases/latest"))) } }
     }
 
     override fun onDestroy() {
