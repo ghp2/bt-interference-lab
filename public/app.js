@@ -18,6 +18,7 @@ window.onNativeAdvertiseStopped=()=>setAdvertiseStatus('Transmisión detenida.')
 window.onNativeAdvertiseError=m=>setAdvertiseStatus('No se pudo transmitir: '+m);
 $('scan').onclick=scan;$('stop').onclick=()=>{if(window.AndroidBle)AndroidBle.stopScan();status('DETENIDO');started=0;if(timer)clearInterval(timer);timer=null;update();event('Escaneo detenido.');$('scan').disabled=false;$('stop').disabled=true};
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab,.panel').forEach(x=>x.classList.remove('active'));b.classList.add('active');$(b.dataset.tab).classList.add('active');if(b.dataset.tab==='overview')draw()});
-$('updateApp').onclick=()=>{if(window.AndroidBle&&AndroidBle.openUpdate){AndroidBle.openUpdate();return}window.open('https://github.com/ghp2/bt-interference-lab/releases/latest','_blank')};
+$('updateApp').onclick=()=>{if(window.AndroidBle&&AndroidBle.checkForUpdate){$('updateApp').disabled=true;AndroidBle.checkForUpdate();return}event('La comprobación automática está disponible en la APK Android.');};
+window.onUpdateStatus=message=>{$('updateApp').disabled=false;event(message);};
 $('bleSupport').textContent='BLE GATT: '+(('bluetooth'in navigator)?'Disponible':'No disponible');$('support').textContent=window.AndroidBle?'APK Android nativa: escaneo BLE pasivo disponible.':'Versión web: escaneo pasivo limitado. Usá la APK Android nativa.';
 if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));window.addEventListener('resize',draw);$('stop').disabled=true;update();
