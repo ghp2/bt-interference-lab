@@ -80,7 +80,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- ADVERTISING BLE (JAMMER) -----------
+    // ---------- ANUNCIOS DE PRUEBA BLE -----------
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
@@ -368,7 +368,7 @@ class MainActivity : Activity() {
         )
     }
 
-    // ---------- ADVERTISING BLE (JAMMER) -----------
+    // ---------- ANUNCIOS DE PRUEBA BLE -----------
 
     @SuppressLint("MissingPermission")
     private fun startBleAdvertise() {
@@ -406,10 +406,10 @@ class MainActivity : Activity() {
             return
         }
 
-        // Config "tipo jammer": máxima frecuencia y potencia permitida
+        // Anuncio BLE de prueba: configuración moderada, no destinada a interferir.
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
             .setConnectable(false)
             .setTimeout(0)
             .build()
