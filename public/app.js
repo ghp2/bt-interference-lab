@@ -10,6 +10,12 @@ window.onNativeBleStarted=()=>{status('ESCANEANDO BLE');event('Escaneo pasivo ac
 window.onNativeBleResult=d=>{let row=devices.get(d.id)||{id:d.id,name:d.name||'BLE sin nombre',rssi:d.rssi};row.name=d.name||row.name;row.rssi=Number(d.rssi);row.lastSeen=Date.now();devices.set(d.id,row);sampleCount++;samples.push(row.rssi);if(samples.length>100)samples.shift();update()};
 window.onNativeBleError=m=>{event(m);status('ERROR DE ESCANEO')};
 window.onNativeBleStopped=()=>{status('DETENIDO');event('Escaneo BLE detenido.')};
+function setAdvertiseStatus(message){const el=$('advertiseStatus');if(el)el.textContent=message}
+$('advertiseStart').onclick=()=>{if(!window.AndroidBle||!AndroidBle.startAdvertise){setAdvertiseStatus('Disponible únicamente en la APK Android nativa.');return}AndroidBle.startAdvertise()};
+$('advertiseStop').onclick=()=>{if(window.AndroidBle&&AndroidBle.stopAdvertise)AndroidBle.stopAdvertise()};
+window.onNativeAdvertiseStarted=()=>setAdvertiseStatus('Transmitiendo anuncios BLE estándar a baja potencia. Canales gestionados por Android.');
+window.onNativeAdvertiseStopped=()=>setAdvertiseStatus('Transmisión detenida.');
+window.onNativeAdvertiseError=m=>setAdvertiseStatus('No se pudo transmitir: '+m);
 $('scan').onclick=scan;$('stop').onclick=()=>{if(window.AndroidBle)AndroidBle.stopScan();status('DETENIDO');started=0;if(timer)clearInterval(timer);timer=null;update();event('Escaneo detenido.')};
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab,.panel').forEach(x=>x.classList.remove('active'));b.classList.add('active');$(b.dataset.tab).classList.add('active');if(b.dataset.tab==='overview')draw()});
 $('bleSupport').textContent='BLE GATT: '+(('bluetooth'in navigator)?'Disponible':'No disponible');$('support').textContent=('bluetooth'in navigator)?'Web Bluetooth detectado. Requiere HTTPS y permisos del usuario.':'Versión PWA: escaneo BLE pasivo no disponible. La APK nativa está en preparación.';
