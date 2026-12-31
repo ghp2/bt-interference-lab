@@ -5,6 +5,11 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
@@ -35,6 +40,7 @@ class MainActivity : Activity() {
     private var advertiseStopRequested = false
     private val advertiseUuid = ParcelUuid(UUID.fromString("7a1e0001-6d5b-4f3a-9a7c-1e2d3c4b5a60"))
     private val permissionRequest = 41
+    @Volatile private var pendingUpdateFile: File? = null
 
     private val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -95,6 +101,84 @@ class MainActivity : Activity() {
         setContentView(web)
         web.loadUrl("https://bt-interference-lab.onrender.com")
         requestBlePermissions()
+    }
+
+
+    override fun onResume() {
+        super.onResume()
+        val file = pendingUpdateFile
+        if (file != null && Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) installUpdate(file)
+    }
+
+    private fun checkForUpdate() {
+        web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Buscando actualizaciones…')", null)
+        Thread {
+            try {
+                val conn = URL("https://api.github.com/repos/ghp2/bt-interference-lab/releases/latest").openConnection() as HttpURLConnection
+                conn.connectTimeout = 15000
+                conn.readTimeout = 15000
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "BT-Interference-Lab-Android")
+                val release = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                conn.disconnect()
+                val latest = release.optString("tag_name").removePrefix("v")
+                val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+                if (compareVersions(latest, current) <= 0) {
+                    runOnUiThread { web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Ya tenés la última versión ($current).')", null) }
+                    return@Thread
+                }
+                val assets = release.optJSONArray("assets") ?: throw Exception("La publicación no contiene APK.")
+                var apkUrl: String? = null
+                for (i in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(i)
+                    if (asset.optString("name") == "app-release.apk") apkUrl = asset.optString("browser_download_url")
+                }
+                val url = apkUrl ?: throw Exception("No se encontró el archivo APK.")
+                runOnUiThread { web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Nueva versión $latest. Descargando APK…')", null) }
+                val download = URL(url).openConnection() as HttpURLConnection
+                download.connectTimeout = 20000
+                download.readTimeout = 60000
+                val file = File(cacheDir, "bt-interference-lab-update.apk")
+                download.inputStream.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
+                download.disconnect()
+                if (file.length() < 100000) throw Exception("La descarga del APK parece incompleta.")
+                pendingUpdateFile = file
+                runOnUiThread {
+                    web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Descarga completa. Preparando instalación…')", null)
+                    if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
+                    } else installUpdate(file)
+                }
+            } catch (e: Exception) {
+                val msg = JSONObject.quote(e.message ?: "No se pudo comprobar la actualización.")
+                runOnUiThread { web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Error: '+$msg)", null) }
+            }
+        }.start()
+    }
+
+    private fun compareVersions(a: String, b: String): Int {
+        val av = a.split(".").map { it.toIntOrNull() ?: 0 }
+        val bv = b.split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(av.size, bv.size)) {
+            val diff = av.getOrElse(i) { 0 }.compareTo(bv.getOrElse(i) { 0 })
+            if (diff != 0) return diff
+        }
+        return 0
+    }
+
+    private fun installUpdate(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(this, packageName + ".fileprovider", file)
+            val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = uri
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+            pendingUpdateFile = null
+        } catch (e: Exception) {
+            val msg = JSONObject.quote(e.message ?: "No se pudo abrir el instalador.")
+            web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Error: '+$msg)", null)
+        }
     }
 
     private fun requestBlePermissions() {
@@ -210,7 +294,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun stopScan() { runOnUiThread { stopBleScan() } }
         @JavascriptInterface fun startAdvertise() { runOnUiThread { startBleAdvertise() } }
         @JavascriptInterface fun stopAdvertise() { runOnUiThread { stopBleAdvertise() } }
-        @JavascriptInterface fun openUpdate() { runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ghp2/bt-interference-lab/releases/latest"))) } }
+        @JavascriptInterface fun checkForUpdate() { runOnUiThread { checkForUpdate() } }
     }
 
     override fun onDestroy() {
