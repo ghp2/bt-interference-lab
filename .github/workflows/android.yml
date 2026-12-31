@@ -37,8 +37,8 @@ jobs:
       - name: Publish latest release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.2
-          name: BT Interference Lab v1.2.2
+          tag_name: v1.2.3
+          name: BT Interference Lab v1.2.3
           target_commitish: ${{ github.sha }}
           make_latest: true
           files: app/build/outputs/apk/release/app-release.apk
