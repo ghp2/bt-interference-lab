@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private val advertiseUuid = ParcelUuid(UUID.fromString("7a1e0001-6d5b-4f3a-9a7c-1e2d3c4b5a60"))
     private val permissionRequest = 41
     @Volatile private var pendingUpdateFile: File? = null
+    @Volatile private var updateCheckInProgress = false
 
     private val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -111,47 +112,85 @@ class MainActivity : Activity() {
     }
 
     private fun checkForUpdate() {
+        if (updateCheckInProgress) return
+        updateCheckInProgress = true
         web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Buscando actualizaciones…')", null)
+
         Thread {
+            var connection: HttpURLConnection? = null
+            var download: HttpURLConnection? = null
             try {
-                val conn = URL("https://api.github.com/repos/ghp2/bt-interference-lab/releases/latest").openConnection() as HttpURLConnection
-                conn.connectTimeout = 15000
-                conn.readTimeout = 15000
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                conn.setRequestProperty("User-Agent", "BT-Interference-Lab-Android")
-                val release = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                conn.disconnect()
+                connection = URL("https://api.github.com/repos/ghp2/bt-interference-lab/releases/latest")
+                    .openConnection() as HttpURLConnection
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("User-Agent", "BT-Interference-Lab-Android")
+                if (connection.responseCode !in 200..299) {
+                    throw Exception("GitHub respondió HTTP ${connection.responseCode}.")
+                }
+
+                val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
                 val latest = release.optString("tag_name").removePrefix("v")
+                if (latest.isBlank()) throw Exception("GitHub no informó una versión válida.")
+
                 val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
                 if (compareVersions(latest, current) <= 0) {
-                    runOnUiThread { web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Ya tenés la última versión ($current).')", null) }
+                    runOnUiThread {
+                        web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Ya tenés la última versión ($current).')", null)
+                    }
                     return@Thread
                 }
+
                 val assets = release.optJSONArray("assets") ?: throw Exception("La publicación no contiene APK.")
                 var apkUrl: String? = null
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
-                    if (asset.optString("name") == "app-release.apk") apkUrl = asset.optString("browser_download_url")
+                    if (asset.optString("name") == "app-release.apk") {
+                        apkUrl = asset.optString("browser_download_url")
+                    }
                 }
                 val url = apkUrl ?: throw Exception("No se encontró el archivo APK.")
-                runOnUiThread { web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Nueva versión $latest. Descargando APK…')", null) }
-                val download = URL(url).openConnection() as HttpURLConnection
+
+                runOnUiThread {
+                    web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Nueva versión $latest. Descargando APK…')", null)
+                }
+
+                download = URL(url).openConnection() as HttpURLConnection
                 download.connectTimeout = 20000
                 download.readTimeout = 60000
+                download.instanceFollowRedirects = true
+                if (download.responseCode !in 200..299) {
+                    throw Exception("No se pudo descargar el APK (HTTP ${download.responseCode}).")
+                }
+
                 val file = File(cacheDir, "bt-interference-lab-update.apk")
-                download.inputStream.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
-                download.disconnect()
-                if (file.length() < 100000) throw Exception("La descarga del APK parece incompleta.")
+                download.inputStream.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (file.length() < 100000) {
+                    file.delete()
+                    throw Exception("La descarga del APK parece incompleta.")
+                }
+
                 pendingUpdateFile = file
                 runOnUiThread {
                     web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Descarga completa. Preparando instalación…')", null)
                     if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
-                    } else installUpdate(file)
+                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    } else {
+                        installUpdate(file)
+                    }
                 }
             } catch (e: Exception) {
                 val msg = JSONObject.quote(e.message ?: "No se pudo comprobar la actualización.")
-                runOnUiThread { web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Error: '+$msg)", null) }
+                runOnUiThread {
+                    web.evaluateJavascript("window.onUpdateStatus && window.onUpdateStatus('Error: '+$msg)", null)
+                }
+            } finally {
+                connection?.disconnect()
+                download?.disconnect()
+                updateCheckInProgress = false
             }
         }.start()
     }
@@ -277,7 +316,6 @@ class MainActivity : Activity() {
         if (!advertiseStopRequested) {
             web.evaluateJavascript("window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()", null)
         }
-        web.evaluateJavascript("window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()", null)
     }
 
     private fun notifyAdvertiseError(message: String) {
