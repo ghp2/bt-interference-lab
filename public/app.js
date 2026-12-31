@@ -29,7 +29,7 @@ $("classicDevices").onchange=()=>{$("classicConnect").disabled=!$("classicDevice
 function setAdvertiseStatus(message){const el=$('advertiseStatus');if(el)el.textContent=message}
 $('advertiseStart').onclick=()=>{if(!window.AndroidBle||!AndroidBle.startAdvertise){setAdvertiseStatus('Disponible únicamente en la APK Android nativa.');return}AndroidBle.startAdvertise()};
 $('advertiseStop').onclick=()=>{if(window.AndroidBle&&AndroidBle.stopAdvertise)AndroidBle.stopAdvertise()};
-window.onNativeAdvertiseStarted=()=>setAdvertiseStatus('Transmitiendo anuncios BLE estándar a baja potencia.');
+window.onNativeAdvertiseStarted=()=>setAdvertiseStatus('Transmitiendo anuncios BLE estándar en alta potencia y baja latencia.');
 window.onNativeAdvertiseStopped=()=>setAdvertiseStatus('Transmisión detenida.');
 window.onNativeAdvertiseError=m=>setAdvertiseStatus('No se pudo transmitir: '+m);
 $('scan').onclick=scan;$('stop').onclick=()=>{if(window.AndroidBle)AndroidBle.stopScan();saveSession();status('DETENIDO');started=0;if(timer)clearInterval(timer);timer=null;update();event('Escaneo detenido y sesión guardada.');$('scan').disabled=false;$('stop').disabled=true};
