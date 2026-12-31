@@ -14,6 +14,18 @@ window.onNativeBleStarted=()=>{status('ESCANEANDO');event('Escaneo activo: esper
 window.onNativeBleResult=d=>{let row=devices.get(d.id)||{id:d.id,name:d.name||'BLE sin nombre',rssi:d.rssi};row.name=d.name||row.name;row.rssi=Number(d.rssi);row.lastSeen=Date.now();devices.set(d.id,row);sampleCount++;samples.push(row.rssi);if(samples.length>100)samples.shift();update()};
 window.onNativeBleError=m=>{event(m);status('ERROR');$('scan').disabled=false;$('stop').disabled=true};
 window.onNativeBleStopped=()=>{status('DETENIDO');event('Escaneo detenido.');$('scan').disabled=false;$('stop').disabled=true};
+// Bluetooth clásico RFCOMM/SPP
+function classicStatus(message){$("classicStatus").textContent=message}
+function refreshClassicDevices(){if(!window.AndroidBle||!AndroidBle.listPairedDevices){classicStatus("Disponible en la APK Android.");return}classicStatus("Cargando dispositivos emparejados…");AndroidBle.listPairedDevices()}
+window.onClassicDevices=list=>{const select=$("classicDevices");select.innerHTML="";if(!list.length){const o=document.createElement("option");o.value="";o.textContent="No hay dispositivos emparejados";select.append(o);$("classicConnect").disabled=true;return}list.forEach(d=>{const o=document.createElement("option");o.value=d.address;o.textContent=d.name+" — "+d.address;select.append(o)});$("classicConnect").disabled=false}
+window.onClassicStatus=message=>classicStatus(message)
+window.onClassicConnected=(name,address)=>{$("classicState").textContent="CONECTADO";$("classicDisconnect").disabled=false;$("classicConnect").disabled=true;$("classicSend").disabled=false;$("classicMessage").disabled=false;classicStatus("Conectado a "+name+" — "+address)}
+window.onClassicDisconnected=()=>{$("classicState").textContent="DESCONECTADO";$("classicDisconnect").disabled=true;$("classicConnect").disabled=!$("classicDevices").value;$("classicSend").disabled=true;$("classicMessage").disabled=true}
+$("classicRefresh").onclick=refreshClassicDevices;
+$("classicConnect").onclick=()=>{const address=$("classicDevices").value;if(address&&window.AndroidBle)AndroidBle.connectClassic(address)};
+$("classicDisconnect").onclick=()=>{if(window.AndroidBle)AndroidBle.disconnectClassic()};
+$("classicSend").onclick=()=>{const value=$("classicMessage").value;if(value&&window.AndroidBle)AndroidBle.sendClassicText(value)};
+$("classicDevices").onchange=()=>{$("classicConnect").disabled=!$("classicDevices").value};
 function setAdvertiseStatus(message){const el=$('advertiseStatus');if(el)el.textContent=message}
 $('advertiseStart').onclick=()=>{if(!window.AndroidBle||!AndroidBle.startAdvertise){setAdvertiseStatus('Disponible únicamente en la APK Android nativa.');return}AndroidBle.startAdvertise()};
 $('advertiseStop').onclick=()=>{if(window.AndroidBle&&AndroidBle.stopAdvertise)AndroidBle.stopAdvertise()};
