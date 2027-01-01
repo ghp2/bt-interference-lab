@@ -14,14 +14,21 @@ window.onNativeBleStarted=()=>{status('ESCANEANDO');event('Escaneo activo: esper
 window.onNativeBleResult=d=>{let row=devices.get(d.id)||{id:d.id,name:d.name||'BLE sin nombre',rssi:d.rssi};row.name=d.name||row.name;row.rssi=Number(d.rssi);row.lastSeen=Date.now();devices.set(d.id,row);sampleCount++;samples.push(row.rssi);if(samples.length>100)samples.shift();update()};
 window.onNativeBleError=m=>{event(m);status('ERROR');$('scan').disabled=false;$('stop').disabled=true};
 window.onNativeBleStopped=()=>{status('DETENIDO');event('Escaneo detenido.');$('scan').disabled=false;$('stop').disabled=true};
-// Bluetooth clásico RFCOMM/SPP
+// Bluetooth clásico: dispositivos emparejados + descubrimiento cercano
+const classicDevices=new Map();
 function classicStatus(message){$("classicStatus").textContent=message}
+function renderClassicDevices(){const select=$("classicDevices");const selected=select.value;select.innerHTML="";const saved=[...classicDevices.values()].filter(d=>d.paired);const nearby=[...classicDevices.values()].filter(d=>!d.paired);const addGroup=(label,items)=>{if(!items.length)return;const group=document.createElement("optgroup");group.label=label;items.forEach(d=>{const o=document.createElement("option");o.value=d.address;o.textContent=(d.name||"Dispositivo sin nombre")+" — "+d.address;group.append(o)});select.append(group)};addGroup("Guardados / emparejados",saved);addGroup("Encontrados cerca",nearby);if(!select.options.length){const o=document.createElement("option");o.value="";o.textContent="No hay dispositivos";select.append(o)}if([...select.options].some(o=>o.value===selected))select.value=selected;$("classicConnect").disabled=!select.value}
 function refreshClassicDevices(){if(!window.AndroidBle||!AndroidBle.listPairedDevices){classicStatus("Disponible en la APK Android.");return}classicStatus("Cargando dispositivos emparejados…");AndroidBle.listPairedDevices()}
-window.onClassicDevices=list=>{const select=$("classicDevices");select.innerHTML="";if(!list.length){const o=document.createElement("option");o.value="";o.textContent="No hay dispositivos emparejados";select.append(o);$("classicConnect").disabled=true;return}list.forEach(d=>{const o=document.createElement("option");o.value=d.address;o.textContent=d.name+" — "+d.address;select.append(o)});$("classicConnect").disabled=false}
+window.onClassicDevices=list=>{classicDevices.clear();list.forEach(d=>classicDevices.set(d.address,{...d,paired:true}));renderClassicDevices();classicStatus(list.length?list.length+" dispositivos emparejados. También podés buscar equipos cercanos.":"No hay dispositivos emparejados. Buscá equipos cercanos.")}
+window.onClassicFound=d=>{const previous=classicDevices.get(d.address);classicDevices.set(d.address,{...previous,...d,paired:!!previous?.paired});renderClassicDevices()}
+window.onClassicDiscoveryStarted=()=>{$("classicScan").disabled=true;$("classicStopScan").disabled=false;classicStatus("Buscando dispositivos Bluetooth clásicos cercanos…")}
+window.onClassicDiscoveryFinished=()=>{$("classicScan").disabled=false;$("classicStopScan").disabled=true;classicStatus("Búsqueda finalizada. Revisá los dispositivos encontrados.")}
 window.onClassicStatus=message=>classicStatus(message)
 window.onClassicConnected=(name,address)=>{$("classicState").textContent="CONECTADO";$("classicDisconnect").disabled=false;$("classicConnect").disabled=true;$("classicSend").disabled=false;$("classicMessage").disabled=false;classicStatus("Conectado a "+name+" — "+address)}
 window.onClassicDisconnected=()=>{$("classicState").textContent="DESCONECTADO";$("classicDisconnect").disabled=true;$("classicConnect").disabled=!$("classicDevices").value;$("classicSend").disabled=true;$("classicMessage").disabled=true}
 $("classicRefresh").onclick=refreshClassicDevices;
+$("classicScan").onclick=()=>{if(window.AndroidBle)AndroidBle.startClassicDiscovery();else classicStatus("Disponible en la APK Android.")};
+$("classicStopScan").onclick=()=>{if(window.AndroidBle)AndroidBle.stopClassicDiscovery()};
 $("classicConnect").onclick=()=>{const address=$("classicDevices").value;if(address&&window.AndroidBle)AndroidBle.connectClassic(address)};
 $("classicDisconnect").onclick=()=>{if(window.AndroidBle)AndroidBle.disconnectClassic()};
 $("classicSend").onclick=()=>{const value=$("classicMessage").value;if(value&&window.AndroidBle)AndroidBle.sendClassicText(value)};
