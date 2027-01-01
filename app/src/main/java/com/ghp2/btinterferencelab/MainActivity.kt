@@ -10,7 +10,6 @@ import android.bluetooth.BluetoothSocket
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
-import android.bluetooth.le.BluetoothLeAdvertiser
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
@@ -51,12 +50,10 @@ class MainActivity : Activity() {
 
     @Volatile private var scanner: BluetoothLeScanner? = null
     @Volatile private var scanning = false
-    @Volatile private var advertiser: BluetoothLeAdvertiser? = null
+    @Volatile private var advertiser: android.bluetooth.le.BluetoothLeAdvertiser? = null
     @Volatile private var advertising = false
-
     @Volatile private var classicSocket: BluetoothSocket? = null
     @Volatile private var classicConnecting = false
-
     @Volatile private var pendingUpdateFile: File? = null
     @Volatile private var updateCheckInProgress = false
 
@@ -64,12 +61,9 @@ class MainActivity : Activity() {
         UUID.fromString("7a1e0001-6d5b-4f3a-9a7c-1e2d3c4b5a60")
     )
 
-    // -------------------- WEBVIEW --------------------
-
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -77,7 +71,6 @@ class MainActivity : Activity() {
             webChromeClient = WebChromeClient()
             addJavascriptInterface(NativeBleBridge(), "AndroidBle")
         }
-
         setContentView(web)
         web.loadUrl("https://bt-interference-lab.onrender.com")
         requestBluetoothPermissions()
@@ -89,9 +82,7 @@ class MainActivity : Activity() {
         if (file != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             packageManager.canRequestPackageInstalls()
-        ) {
-            installUpdate(file)
-        }
+        ) installUpdate(file)
     }
 
     override fun onDestroy() {
@@ -102,8 +93,6 @@ class MainActivity : Activity() {
         web.destroy()
         super.onDestroy()
     }
-
-    // -------------------- PERMISSIONS --------------------
 
     private fun requiredBluetoothPermissions(): Array<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -117,13 +106,15 @@ class MainActivity : Activity() {
         }
 
     private fun hasBluetoothPermissions(): Boolean =
-        requiredBluetoothPermissions().all {
-            checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        requiredBluetoothPermissions().all { permission ->
+            checkSelfPermission(permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
         }
 
-    private fun requestBluetoothPermissions() {
-        val missing = requiredBluetoothPermissions().filter {
-            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+    private fun requestBluetoothPermissions(): Unit {
+        val missing = requiredBluetoothPermissions().filter { permission ->
+            checkSelfPermission(permission) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
             requestPermissions(missing.toTypedArray(), PERMISSION_REQUEST)
@@ -149,11 +140,37 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun hasPermission(permission: String): Boolean =
-        checkSelfPermission(permission) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
+    private fun evaluateJs(script: String): Unit {
+        if (!::web.isInitialized || isFinishing || isDestroyed) return
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) web.evaluateJavascript(script, null)
+        }
+    }
 
-    // -------------------- BLE SCAN --------------------
+    private fun notifyError(message: String): Unit {
+        evaluateJs(
+            "window.onNativeBleError && window.onNativeBleError(" +
+                JSONObject.quote(message) + ")"
+        )
+    }
+
+    private fun notifyAdvertiseError(message: String): Unit {
+        evaluateJs(
+            "window.onNativeAdvertiseError && window.onNativeAdvertiseError(" +
+                JSONObject.quote(message) + ")"
+        )
+    }
+
+    private fun notifyClassicDevices(json: String): Unit {
+        evaluateJs("window.onClassicDevices && window.onClassicDevices($json)")
+    }
+
+    private fun notifyClassicStatus(message: String): Unit {
+        evaluateJs(
+            "window.onClassicStatus && window.onClassicStatus(" +
+                JSONObject.quote(message) + ")"
+        )
+    }
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -162,25 +179,18 @@ class MainActivity : Activity() {
             } catch (_: SecurityException) {
                 null
             }
-
             val payload = JSONObject().apply {
                 put("id", result.device.address)
-                put(
-                    "name",
-                    deviceName ?: result.scanRecord?.deviceName ?: "BLE sin nombre"
-                )
+                put("name", deviceName ?: result.scanRecord?.deviceName ?: "BLE sin nombre")
                 put("rssi", result.rssi)
                 put("timestamp", System.currentTimeMillis())
                 put(
                     "connectable",
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         result.isConnectable
-                    } else {
-                        JSONObject.NULL
-                    }
+                    } else JSONObject.NULL
                 )
             }
-
             runOnUiThread {
                 web.evaluateJavascript(
                     "window.onNativeBleResult && window.onNativeBleResult($payload)",
@@ -195,30 +205,26 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startBleScan() {
+    private fun startBleScan(): Unit {
         if (!hasBluetoothPermissions()) {
             requestBluetoothPermissions()
             notifyError("Concedé los permisos Bluetooth y volvé a iniciar el escaneo.")
             return
         }
-
         val adapter = bluetoothManager.adapter
         if (adapter == null || !adapter.isEnabled) {
             notifyError("Activá Bluetooth para comenzar.")
             return
         }
-
         if (scanning) {
             notifyError("El escaneo BLE ya está iniciado.")
             return
         }
-
         val bleScanner = adapter.bluetoothLeScanner
         if (bleScanner == null) {
             notifyError("El escáner BLE no está disponible en este teléfono.")
             return
         }
-
         try {
             scanner = bleScanner
             bleScanner.startScan(scanCallback)
@@ -231,7 +237,7 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun stopBleScan() {
+    private fun stopBleScan(): Unit {
         try {
             if (scanning) scanner?.stopScan(scanCallback)
         } catch (e: Exception) {
@@ -243,14 +249,10 @@ class MainActivity : Activity() {
         }
     }
 
-    // -------------------- BLE ADVERTISING DE PRUEBA --------------------
-
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
             advertising = true
-            evaluateJs(
-                "window.onNativeAdvertiseStarted && window.onNativeAdvertiseStarted()"
-            )
+            evaluateJs("window.onNativeAdvertiseStarted && window.onNativeAdvertiseStarted()")
         }
 
         override fun onStartFailure(errorCode: Int) {
@@ -260,48 +262,40 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startBleAdvertise() {
+    private fun startBleAdvertise(): Unit {
         if (!hasBluetoothPermissions()) {
             requestBluetoothPermissions()
             notifyAdvertiseError("Concedé los permisos Bluetooth y volvé a intentar.")
             return
         }
-
         if (advertising) {
             notifyAdvertiseError("El anuncio BLE ya está iniciado.")
             return
         }
-
         val adapter = bluetoothManager.adapter
         if (adapter == null || !adapter.isEnabled) {
             notifyAdvertiseError("Activá Bluetooth en Android.")
             return
         }
-
         if (!adapter.isMultipleAdvertisementSupported) {
             notifyAdvertiseError("Este teléfono no admite anuncios BLE.")
             return
         }
-
         val bleAdvertiser = adapter.bluetoothLeAdvertiser
         if (bleAdvertiser == null) {
             notifyAdvertiseError("El anunciante BLE no está disponible.")
             return
         }
-
-        // Anuncio de diagnóstico estándar con parámetros moderados.
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
             .setConnectable(false)
             .setTimeout(0)
             .build()
-
         val data = AdvertiseData.Builder()
             .addServiceUuid(advertiseUuid)
             .setIncludeDeviceName(false)
             .build()
-
         try {
             advertiser = bleAdvertiser
             bleAdvertiser.startAdvertising(settings, data, advertiseCallback)
@@ -312,7 +306,7 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun stopBleAdvertise() {
+    private fun stopBleAdvertise(): Unit {
         try {
             if (advertising) advertiser?.stopAdvertising(advertiseCallback)
         } catch (e: Exception) {
@@ -320,22 +314,17 @@ class MainActivity : Activity() {
         } finally {
             advertising = false
             advertiser = null
-            evaluateJs(
-                "window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()"
-            )
+            evaluateJs("window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()")
         }
     }
 
-    // -------------------- BLUETOOTH CLÁSICO / SPP --------------------
-
     @SuppressLint("MissingPermission")
-    private fun listPairedClassicDevices() {
+    private fun listPairedClassicDevices(): Unit {
         if (!hasBluetoothPermissions()) {
             requestBluetoothPermissions()
             notifyClassicStatus("Concedé el permiso Bluetooth y volvé a cargar la lista.")
             return
         }
-
         try {
             val adapter = bluetoothManager.adapter
             if (adapter == null || !adapter.isEnabled) {
@@ -343,24 +332,18 @@ class MainActivity : Activity() {
                 notifyClassicStatus("Activá Bluetooth para ver dispositivos emparejados.")
                 return
             }
-
             val devices = JSONArray()
             adapter.bondedDevices.forEach { device ->
-                devices.put(
-                    JSONObject().apply {
-                        put("name", device.name ?: "Dispositivo sin nombre")
-                        put("address", device.address)
-                    }
-                )
+                devices.put(JSONObject().apply {
+                    put("name", device.name ?: "Dispositivo sin nombre")
+                    put("address", device.address)
+                })
             }
-
             notifyClassicDevices(devices.toString())
             notifyClassicStatus(
                 if (devices.length() == 0) {
                     "No hay dispositivos emparejados. Emparejá uno desde Ajustes de Android."
-                } else {
-                    "Elegí un dispositivo emparejado."
-                }
+                } else "Elegí un dispositivo emparejado."
             )
         } catch (e: Exception) {
             notifyClassicStatus(e.message ?: "No se pudieron listar los dispositivos.")
@@ -368,67 +351,55 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectClassic(address: String) {
+    private fun connectClassic(address: String): Unit {
         if (!hasBluetoothPermissions()) {
             requestBluetoothPermissions()
             notifyClassicStatus("Falta el permiso para conectar por Bluetooth.")
             return
         }
-
         if (classicConnecting || classicSocket?.isConnected == true) {
             notifyClassicStatus("Ya hay una conexión activa o en curso. Desconectá primero.")
             return
         }
-
         classicConnecting = true
         notifyClassicStatus("Conectando a $address…")
-
         thread(name = "BluetoothSPP") {
             var candidate: BluetoothSocket? = null
             try {
                 val adapter = bluetoothManager.adapter
                     ?: throw IllegalStateException("Bluetooth no está disponible.")
-                if (!adapter.isEnabled) {
-                    throw IllegalStateException("Activá Bluetooth.")
-                }
-
+                if (!adapter.isEnabled) throw IllegalStateException("Activá Bluetooth.")
                 adapter.cancelDiscovery()
                 val device = adapter.getRemoteDevice(address)
-                val sppUuid = UUID.fromString(SPP_UUID_STRING)
-                candidate = device.createRfcommSocketToServiceRecord(sppUuid)
+                candidate = device.createRfcommSocketToServiceRecord(
+                    UUID.fromString(SPP_UUID_STRING)
+                )
                 candidate.connect()
                 classicSocket = candidate
-
                 val name = try {
                     device.name ?: address
                 } catch (_: SecurityException) {
                     address
                 }
-
                 notifyClassicStatus("Conectado a $name ($address).")
                 evaluateJs(
                     "window.onClassicConnected && window.onClassicConnected(" +
                         JSONObject.quote(name) + "," + JSONObject.quote(address) + ")"
                 )
             } catch (e: Exception) {
-                try {
-                    candidate?.close()
-                } catch (_: Exception) {
-                }
+                try { candidate?.close() } catch (_: Exception) {}
                 notifyClassicStatus(
                     "No se pudo conectar: " +
                         (e.message ?: "el equipo no acepta SPP/RFCOMM")
                 )
-                evaluateJs(
-                    "window.onClassicDisconnected && window.onClassicDisconnected()"
-                )
+                evaluateJs("window.onClassicDisconnected && window.onClassicDisconnected()")
             } finally {
                 classicConnecting = false
             }
         }
     }
 
-    private fun disconnectClassic() {
+    private fun disconnectClassic(): Unit {
         try {
             classicSocket?.close()
         } catch (e: Exception) {
@@ -437,65 +408,44 @@ class MainActivity : Activity() {
             classicSocket = null
             classicConnecting = false
             notifyClassicStatus("Desconectado.")
-            evaluateJs(
-                "window.onClassicDisconnected && window.onClassicDisconnected()"
-            )
+            evaluateJs("window.onClassicDisconnected && window.onClassicDisconnected()")
         }
     }
 
-    private fun sendClassicText(value: String) {
+    private fun sendClassicText(value: String): Unit {
         val socket = classicSocket
         if (socket == null || !socket.isConnected) {
             notifyClassicStatus("Primero conectá un dispositivo.")
             return
         }
-
         thread(name = "BluetoothSPPSend") {
             try {
                 socket.outputStream.write(value.toByteArray(Charsets.UTF_8))
                 socket.outputStream.flush()
                 notifyClassicStatus("Datos enviados.")
             } catch (e: Exception) {
-                notifyClassicStatus(
-                    "Error al enviar: " + (e.message ?: "conexión cerrada")
-                )
+                notifyClassicStatus("Error al enviar: " + (e.message ?: "conexión cerrada"))
                 disconnectClassic()
             }
         }
     }
 
-    // -------------------- ACTUALIZACIONES DESDE GITHUB --------------------
-
-    private fun checkForUpdate() {
+    private fun checkForUpdate(): Unit {
         if (updateCheckInProgress) return
         updateCheckInProgress = true
-        evaluateJs(
-            "window.onUpdateStatus && window.onUpdateStatus('Buscando actualizaciones…')"
-        )
-
+        evaluateJs("window.onUpdateStatus && window.onUpdateStatus('Buscando actualizaciones…')")
         thread(name = "GitHubUpdateCheck") {
             var connection: HttpURLConnection? = null
             var download: HttpURLConnection? = null
-
             try {
                 connection = URL(UPDATE_REPOSITORY).openConnection() as HttpURLConnection
                 connection.connectTimeout = 15000
                 connection.readTimeout = 15000
-                connection.setRequestProperty(
-                    "Accept",
-                    "application/vnd.github+json"
-                )
-                connection.setRequestProperty(
-                    "User-Agent",
-                    "BT-Interference-Lab-Android"
-                )
-
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("User-Agent", "BT-Interference-Lab-Android")
                 if (connection.responseCode !in 200..299) {
-                    throw IllegalStateException(
-                        "GitHub respondió HTTP ${connection.responseCode}."
-                    )
+                    throw IllegalStateException("GitHub respondió HTTP ${connection.responseCode}.")
                 }
-
                 val release = JSONObject(
                     connection.inputStream.bufferedReader().use { it.readText() }
                 )
@@ -503,68 +453,52 @@ class MainActivity : Activity() {
                 if (latest.isBlank()) {
                     throw IllegalStateException("GitHub no informó una versión válida.")
                 }
-
-                val current = packageManager.getPackageInfo(packageName, 0)
-                    .versionName ?: "0"
-
+                val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
                 if (compareVersions(latest, current) <= 0) {
                     evaluateJs(
                         "window.onUpdateStatus && window.onUpdateStatus(" +
-                            JSONObject.quote("Ya tenés la última versión ($current).") +
-                            ")"
+                            JSONObject.quote("Ya tenés la última versión ($current).") + ")"
                     )
                     return@thread
                 }
-
                 val assets = release.optJSONArray("assets")
                     ?: throw IllegalStateException("La publicación no contiene APK.")
                 var apkUrl: String? = null
-
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
                     if (asset.optString("name") == UPDATE_APK_NAME) {
                         apkUrl = asset.optString("browser_download_url")
                     }
                 }
-
                 val url = apkUrl
                     ?: throw IllegalStateException("No se encontró el archivo APK.")
-
                 evaluateJs(
                     "window.onUpdateStatus && window.onUpdateStatus(" +
-                        JSONObject.quote("Nueva versión $latest. Descargando APK…") +
-                        ")"
+                        JSONObject.quote("Nueva versión $latest. Descargando APK…") + ")"
                 )
-
                 download = URL(url).openConnection() as HttpURLConnection
                 download.connectTimeout = 20000
                 download.readTimeout = 60000
                 download.instanceFollowRedirects = true
-
                 if (download.responseCode !in 200..299) {
                     throw IllegalStateException(
                         "No se pudo descargar el APK (HTTP ${download.responseCode})."
                     )
                 }
-
                 val file = File(cacheDir, "bt-interference-lab-update.apk")
                 download.inputStream.use { input ->
                     file.outputStream().use { output -> input.copyTo(output) }
                 }
-
                 if (file.length() < 100000) {
                     file.delete()
                     throw IllegalStateException("La descarga del APK parece incompleta.")
                 }
-
                 pendingUpdateFile = file
                 runOnUiThread {
                     evaluateJs(
                         "window.onUpdateStatus && window.onUpdateStatus(" +
-                            JSONObject.quote("Descarga completa. Preparando instalación…") +
-                            ")"
+                            JSONObject.quote("Descarga completa. Preparando instalación…") + ")"
                     )
-
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                         !packageManager.canRequestPackageInstalls()
                     ) {
@@ -574,9 +508,7 @@ class MainActivity : Activity() {
                                 Uri.parse("package:$packageName")
                             )
                         )
-                    } else {
-                        installUpdate(file)
-                    }
+                    } else installUpdate(file)
                 }
             } catch (e: Exception) {
                 evaluateJs(
@@ -597,14 +529,13 @@ class MainActivity : Activity() {
         val av = a.split(".").map { it.toIntOrNull() ?: 0 }
         val bv = b.split(".").map { it.toIntOrNull() ?: 0 }
         for (i in 0 until maxOf(av.size, bv.size)) {
-            val diff = av.getOrElse(i) { 0 }
-                .compareTo(bv.getOrElse(i) { 0 })
+            val diff = av.getOrElse(i) { 0 }.compareTo(bv.getOrElse(i) { 0 })
             if (diff != 0) return diff
         }
         return 0
     }
 
-    private fun installUpdate(file: File) {
+    private fun installUpdate(file: File): Unit {
         try {
             val uri = FileProvider.getUriForFile(
                 this,
@@ -620,80 +551,56 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             evaluateJs(
                 "window.onUpdateStatus && window.onUpdateStatus(" +
-                    JSONObject.quote(
-                        "Error: " + (e.message ?: "No se pudo abrir el instalador.")
-                    ) + ")"
+                    JSONObject.quote("Error: " + (e.message ?: "No se pudo abrir el instalador.")) +
+                    ")"
             )
         }
     }
 
-    // -------------------- JAVASCRIPT HELPERS --------------------
-
-    private fun evaluateJs(script: String) {
-        if (!::web.isInitialized || isFinishing || isDestroyed) return
-        runOnUiThread {
-            if (!isFinishing && !isDestroyed) {
-                web.evaluateJavascript(script, null)
-            }
-        }
-    }
-
-    private fun notifyError(message: String) {
-        evaluateJs(
-            "window.onNativeBleError && window.onNativeBleError(" +
-                JSONObject.quote(message) + ")"
-        )
-    }
-
-    private fun notifyAdvertiseError(message: String) {
-        evaluateJs(
-            "window.onNativeAdvertiseError && window.onNativeAdvertiseError(" +
-                JSONObject.quote(message) + ")"
-        )
-    }
-
-    private fun notifyClassicDevices(json: String) {
-        evaluateJs("window.onClassicDevices && window.onClassicDevices($json)")
-    }
-
-    private fun notifyClassicStatus(message: String) {
-        evaluateJs(
-            "window.onClassicStatus && window.onClassicStatus(" +
-                JSONObject.quote(message) + ")"
-        )
-    }
-
-    // -------------------- WEB BRIDGE --------------------
-
     inner class NativeBleBridge {
         @JavascriptInterface
-        fun startScan() = runOnUiThread { startBleScan() }
+        fun startScan(): Unit {
+            runOnUiThread { this@MainActivity.startBleScan() }
+        }
 
         @JavascriptInterface
-        fun stopScan() = runOnUiThread { stopBleScan() }
+        fun stopScan(): Unit {
+            runOnUiThread { this@MainActivity.stopBleScan() }
+        }
 
         @JavascriptInterface
-        fun startAdvertise() = runOnUiThread { startBleAdvertise() }
+        fun startAdvertise(): Unit {
+            runOnUiThread { this@MainActivity.startBleAdvertise() }
+        }
 
         @JavascriptInterface
-        fun stopAdvertise() = runOnUiThread { stopBleAdvertise() }
+        fun stopAdvertise(): Unit {
+            runOnUiThread { this@MainActivity.stopBleAdvertise() }
+        }
 
         @JavascriptInterface
-        fun checkForUpdate() = runOnUiThread { checkForUpdate() }
+        fun checkForUpdate(): Unit {
+            runOnUiThread { this@MainActivity.checkForUpdate() }
+        }
 
         @JavascriptInterface
-        fun listPairedDevices() = runOnUiThread { listPairedClassicDevices() }
+        fun listPairedDevices(): Unit {
+            runOnUiThread { this@MainActivity.listPairedClassicDevices() }
+        }
 
         @JavascriptInterface
-        fun connectClassic(address: String) =
-            runOnUiThread { connectClassic(address) }
+        fun connectClassic(address: String): Unit {
+            runOnUiThread { this@MainActivity.connectClassic(address) }
+        }
 
         @JavascriptInterface
-        fun disconnectClassic() = runOnUiThread { disconnectClassic() }
+        fun disconnectClassic(): Unit {
+            runOnUiThread { this@MainActivity.disconnectClassic() }
+        }
 
         @JavascriptInterface
-        fun sendClassicText(value: String) {
-            sendClassicText(value)
+        fun sendClassicText(value: String): Unit {
+            this@MainActivity.sendClassicText(value)
         }
     }
 }
