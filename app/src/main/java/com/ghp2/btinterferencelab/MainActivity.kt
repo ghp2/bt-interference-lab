@@ -400,6 +400,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hasPermission(permission: String): Boolean =
+        checkSelfPermission(permission) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
     private fun hasClassicDiscoveryPermissions(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             hasPermission(Manifest.permission.BLUETOOTH_SCAN) &&
