@@ -27,7 +27,7 @@ window.onClassicStatus=message=>classicStatus(message)
 window.onClassicConnected=(name,address)=>{$("classicState").textContent="CONECTADO";$("classicDisconnect").disabled=false;$("classicConnect").disabled=true;$("classicSend").disabled=false;$("classicMessage").disabled=false;classicStatus("Conectado a "+name+" — "+address)}
 window.onClassicDisconnected=()=>{$("classicState").textContent="DESCONECTADO";$("classicDisconnect").disabled=true;$("classicConnect").disabled=!$("classicDevices").value;$("classicSend").disabled=true;$("classicMessage").disabled=true}
 $("classicRefresh").onclick=refreshClassicDevices;
-$("classicScan").onclick=()=>{if(window.AndroidBle)AndroidBle.startClassicDiscovery();else classicStatus("Disponible en la APK Android.")};
+$("classicScan").onclick=()=>{classicStatus("La interfaz recibió el toque. Solicitando búsqueda clásica a Android…");if(!window.AndroidBle||typeof AndroidBle.startClassicDiscovery!=="function"){classicStatus("No se encontró el puente Bluetooth nativo. Cerrá y volvé a abrir la APK.");return}try{AndroidBle.startClassicDiscovery()}catch(error){classicStatus("No se pudo invocar Android: "+(error&&error.message?error.message:String(error)))}};
 $("classicStopScan").onclick=()=>{if(window.AndroidBle)AndroidBle.stopClassicDiscovery()};
 $("classicConnect").onclick=()=>{const address=$("classicDevices").value;if(address&&window.AndroidBle)AndroidBle.connectClassic(address)};
 $("classicDisconnect").onclick=()=>{if(window.AndroidBle)AndroidBle.disconnectClassic()};
