@@ -13,7 +13,10 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -54,6 +57,8 @@ class MainActivity : Activity() {
     @Volatile private var advertising = false
     @Volatile private var classicSocket: BluetoothSocket? = null
     @Volatile private var classicConnecting = false
+    @Volatile private var classicDiscoveryRunning = false
+    private var classicReceiverRegistered = false
     @Volatile private var pendingUpdateFile: File? = null
     @Volatile private var updateCheckInProgress = false
 
@@ -88,6 +93,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         stopBleScan()
         stopBleAdvertise()
+        stopClassicDiscovery()
         disconnectClassic()
         web.removeJavascriptInterface("AndroidBle")
         web.destroy()
@@ -315,6 +321,135 @@ class MainActivity : Activity() {
             advertising = false
             advertiser = null
             evaluateJs("window.onNativeAdvertiseStopped && window.onNativeAdvertiseStopped()")
+        }
+    }
+
+    private val classicDiscoveryReceiver = object : BroadcastReceiver() {
+        @SuppressLint("MissingPermission")
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                BluetoothDevice.ACTION_FOUND -> {
+                    val device: BluetoothDevice? =
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            intent.getParcelableExtra(
+                                BluetoothDevice.EXTRA_DEVICE,
+                                BluetoothDevice::class.java
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                        }
+
+                    if (device != null) {
+                        val name = try {
+                            device.name ?: "Dispositivo sin nombre"
+                        } catch (_: SecurityException) {
+                            "Dispositivo sin nombre"
+                        }
+                        val rssi = intent.getShortExtra(
+                            BluetoothDevice.EXTRA_RSSI,
+                            Short.MIN_VALUE
+                        )
+                        val payload = JSONObject().apply {
+                            put("name", name)
+                            put("address", device.address)
+                            put("rssi", if (rssi == Short.MIN_VALUE) JSONObject.NULL else rssi.toInt())
+                            put("paired", device.bondState == BluetoothDevice.BOND_BONDED)
+                        }
+                        evaluateJs(
+                            "window.onClassicFound && window.onClassicFound($payload)"
+                        )
+                    }
+                }
+
+                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                    classicDiscoveryRunning = false
+                    unregisterClassicReceiver()
+                    evaluateJs(
+                        "window.onClassicDiscoveryFinished && window.onClassicDiscoveryFinished()"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun registerClassicReceiver(): Unit {
+        if (classicReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(classicDiscoveryReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(classicDiscoveryReceiver, filter)
+        }
+        classicReceiverRegistered = true
+    }
+
+    private fun unregisterClassicReceiver(): Unit {
+        if (!classicReceiverRegistered) return
+        try {
+            unregisterReceiver(classicDiscoveryReceiver)
+        } catch (e: IllegalArgumentException) {
+            android.util.Log.w(TAG, "El receptor de búsqueda clásica ya estaba cerrado", e)
+        } finally {
+            classicReceiverRegistered = false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startClassicDiscovery(): Unit {
+        if (!hasBluetoothPermissions()) {
+            requestBluetoothPermissions()
+            notifyClassicStatus("Concedé los permisos Bluetooth y volvé a buscar.")
+            return
+        }
+        val adapter = bluetoothManager.adapter
+        if (adapter == null || !adapter.isEnabled) {
+            notifyClassicStatus("Activá Bluetooth para buscar dispositivos cercanos.")
+            return
+        }
+        if (classicDiscoveryRunning) {
+            notifyClassicStatus("La búsqueda de dispositivos cercanos ya está activa.")
+            return
+        }
+        try {
+            registerClassicReceiver()
+            adapter.cancelDiscovery()
+            val started = adapter.startDiscovery()
+            if (!started) {
+                unregisterClassicReceiver()
+                notifyClassicStatus("Android no pudo iniciar la búsqueda clásica. Probá nuevamente.")
+                return
+            }
+            classicDiscoveryRunning = true
+            evaluateJs(
+                "window.onClassicDiscoveryStarted && window.onClassicDiscoveryStarted()"
+            )
+        } catch (e: Exception) {
+            classicDiscoveryRunning = false
+            unregisterClassicReceiver()
+            notifyClassicStatus(
+                "Error al buscar dispositivos clásicos: " +
+                    (e.message ?: "error desconocido")
+            )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopClassicDiscovery(): Unit {
+        try {
+            if (classicDiscoveryRunning) bluetoothManager.adapter?.cancelDiscovery()
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Error deteniendo búsqueda clásica", e)
+        } finally {
+            classicDiscoveryRunning = false
+            unregisterClassicReceiver()
+            evaluateJs(
+                "window.onClassicDiscoveryFinished && window.onClassicDiscoveryFinished()"
+            )
         }
     }
 
@@ -586,6 +721,16 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun listPairedDevices(): Unit {
             runOnUiThread { this@MainActivity.listPairedClassicDevices() }
+        }
+
+        @JavascriptInterface
+        fun startClassicDiscovery(): Unit {
+            runOnUiThread { this@MainActivity.startClassicDiscovery() }
+        }
+
+        @JavascriptInterface
+        fun stopClassicDiscovery(): Unit {
+            runOnUiThread { this@MainActivity.stopClassicDiscovery() }
         }
 
         @JavascriptInterface
