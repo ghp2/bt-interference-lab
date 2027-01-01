@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.ParcelUuid
 import android.provider.Settings
+import android.location.LocationManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -399,11 +400,59 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hasClassicDiscoveryPermissions(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hasPermission(Manifest.permission.BLUETOOTH_SCAN) &&
+                hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    private fun requestClassicDiscoveryPermissions(): Unit {
+        val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_CONNECT
+            )
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        val missing = required.filter { permission ->
+            !hasPermission(permission)
+        }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), PERMISSION_REQUEST)
+        }
+    }
+
+    private fun isLegacyLocationEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.R) return true
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        return try {
+            manager.isLocationEnabled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun startClassicDiscovery(): Unit {
-        if (!hasBluetoothPermissions()) {
-            requestBluetoothPermissions()
-            notifyClassicStatus("Concedé los permisos Bluetooth y volvé a buscar.")
+        if (!hasClassicDiscoveryPermissions()) {
+            requestClassicDiscoveryPermissions()
+            notifyClassicStatus(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    "Permití Dispositivos cercanos para buscar Bluetooth clásico."
+                } else {
+                    "Permití Ubicación para buscar dispositivos Bluetooth clásicos."
+                }
+            )
+            return
+        }
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R && !isLegacyLocationEnabled()) {
+            notifyClassicStatus(
+                "Activá la Ubicación del teléfono (GPS) y volvé a buscar. Android 8–11 la exige para descubrir Bluetooth."
+            )
             return
         }
         val adapter = bluetoothManager.adapter
