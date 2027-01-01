@@ -442,6 +442,8 @@ class MainActivity : Activity() {
 
     @SuppressLint("MissingPermission")
     private fun startClassicDiscovery(): Unit {
+        notifyClassicStatus("Iniciando búsqueda clásica en Android API ${Build.VERSION.SDK_INT}…")
+        android.util.Log.i(TAG, "startClassicDiscovery invoked; sdk=${Build.VERSION.SDK_INT}")
         if (!hasClassicDiscoveryPermissions()) {
             requestClassicDiscoveryPermissions()
             notifyClassicStatus(
@@ -472,21 +474,30 @@ class MainActivity : Activity() {
             registerClassicReceiver()
             adapter.cancelDiscovery()
             val started = adapter.startDiscovery()
+            android.util.Log.i(TAG, "BluetoothAdapter.startDiscovery returned $started")
             if (!started) {
                 unregisterClassicReceiver()
-                notifyClassicStatus("Android no pudo iniciar la búsqueda clásica. Probá nuevamente.")
+                notifyClassicStatus(
+                    "Android rechazó startDiscovery(). Revisá que no haya otra búsqueda Bluetooth activa y que los permisos estén concedidos."
+                )
                 return
             }
             classicDiscoveryRunning = true
             evaluateJs(
                 "window.onClassicDiscoveryStarted && window.onClassicDiscoveryStarted()"
             )
+        } catch (e: SecurityException) {
+            classicDiscoveryRunning = false
+            unregisterClassicReceiver()
+            android.util.Log.e(TAG, "Classic discovery permission error", e)
+            notifyClassicStatus("Permiso Bluetooth denegado: ${e.message ?: "revisá Dispositivos cercanos en Ajustes"}.")
         } catch (e: Exception) {
             classicDiscoveryRunning = false
             unregisterClassicReceiver()
+            android.util.Log.e(TAG, "Classic discovery failed", e)
             notifyClassicStatus(
                 "Error al buscar dispositivos clásicos: " +
-                    (e.message ?: "error desconocido")
+                    (e.message ?: e.javaClass.simpleName)
             )
         }
     }
